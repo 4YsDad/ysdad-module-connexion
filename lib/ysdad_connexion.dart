@@ -32,6 +32,7 @@ class YsdadConnexionConfig {
     this.piedDePage,
     this.afficherNomAppli = true,
     this.courrielOuvertParDefaut = false,
+    this.lierCompteAnonyme = false,
   });
 
   /// Nom affiché sous le logo (ex. « Trouve-tout »).
@@ -81,6 +82,14 @@ class YsdadConnexionConfig {
   /// Montrer tout de suite le formulaire courriel + mot de passe
   /// (sinon un bouton « Utiliser un courriel » le dévoile).
   final bool courrielOuvertParDefaut;
+
+  /// Si l'utilisateur actuel est **anonyme**, lier son compte à Google,
+  /// Apple ou au courriel au lieu d'ouvrir une nouvelle session : il garde
+  /// le même identifiant (uid) et donc ses données (parties, pseudo…).
+  /// Si ce compte Google / Apple existe déjà, on se connecte à ce compte.
+  /// Avec un courriel : l'onglet Inscription lie le compte ; l'onglet
+  /// Connexion ouvre le compte existant.
+  final bool lierCompteAnonyme;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -243,6 +252,44 @@ class _YsdadLoginPageState extends State<YsdadLoginPage> {
 
   YsdadConnexionConfig get c => widget.config;
 
+  /// Vrai si on doit lier le compte anonyme actuel (option lierCompteAnonyme).
+  bool get _lier =>
+      c.lierCompteAnonyme && (FirebaseAuth.instance.currentUser?.isAnonymous ?? false);
+
+  static const _dejaUtilise = {
+    'credential-already-in-use',
+    'email-already-in-use',
+    'account-exists-with-different-credential',
+  };
+
+  /// Lie le compte anonyme à [cred] ; si ce compte existe déjà, s'y connecte.
+  Future<UserCredential> _lierOuConnecter(AuthCredential cred) async {
+    final auth = FirebaseAuth.instance;
+    try {
+      return await auth.currentUser!.linkWithCredential(cred);
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'credential-already-in-use') {
+        return auth.signInWithCredential(e.credential ?? cred);
+      }
+      rethrow;
+    }
+  }
+
+  /// Version « fenêtre » (web, Apple sur Android) de [_lierOuConnecter].
+  Future<UserCredential> _lierOuConnecterFournisseur(AuthProvider provider) async {
+    final auth = FirebaseAuth.instance;
+    try {
+      return kIsWeb
+          ? await auth.currentUser!.linkWithPopup(provider)
+          : await auth.currentUser!.linkWithProvider(provider);
+    } on FirebaseAuthException catch (e) {
+      if (_dejaUtilise.contains(e.code) && e.credential != null) {
+        return auth.signInWithCredential(e.credential!);
+      }
+      rethrow;
+    }
+  }
+
   bool get _appleSupporte {
     if (!c.showApple) return false;
     if (kIsWeb) return true;
@@ -294,7 +341,10 @@ class _YsdadLoginPageState extends State<YsdadLoginPage> {
   // --- Google ---
   Future<UserCredential?> _google() async {
     final auth = FirebaseAuth.instance;
-    if (kIsWeb) return auth.signInWithPopup(GoogleAuthProvider());
+    if (kIsWeb) {
+      if (_lier) return _lierOuConnecterFournisseur(GoogleAuthProvider());
+      return auth.signInWithPopup(GoogleAuthProvider());
+    }
     final gs = GoogleSignIn.instance;
     if (!_googleInit) {
       await gs.initialize(clientId: c.googleClientId, serverClientId: c.googleServerClientId);
@@ -302,13 +352,18 @@ class _YsdadLoginPageState extends State<YsdadLoginPage> {
     }
     final compte = await gs.authenticate();
     final idToken = compte.authentication.idToken;
-    return auth.signInWithCredential(GoogleAuthProvider.credential(idToken: idToken));
+    final cred = GoogleAuthProvider.credential(idToken: idToken);
+    if (_lier) return _lierOuConnecter(cred);
+    return auth.signInWithCredential(cred);
   }
 
   // --- Apple ---
   Future<UserCredential?> _apple() async {
     final auth = FirebaseAuth.instance;
     final provider = AppleAuthProvider()..addScope('email')..addScope('name');
+    if (_lier && (kIsWeb || defaultTargetPlatform == TargetPlatform.android)) {
+      return _lierOuConnecterFournisseur(provider);
+    }
     if (kIsWeb) return auth.signInWithPopup(provider);
     if (defaultTargetPlatform == TargetPlatform.android) {
       return auth.signInWithProvider(provider); // passe par le navigateur
@@ -325,7 +380,7 @@ class _YsdadLoginPageState extends State<YsdadLoginPage> {
       rawNonce: brut,
       accessToken: apple.authorizationCode,
     );
-    final res = await auth.signInWithCredential(cred);
+    final res = _lier ? await _lierOuConnecter(cred) : await auth.signInWithCredential(cred);
     final nom = [apple.givenName, apple.familyName].whereType<String>().join(' ').trim();
     if (nom.isNotEmpty && (res.user?.displayName ?? '').isEmpty) {
       await res.user?.updateDisplayName(nom);
@@ -346,6 +401,14 @@ class _YsdadLoginPageState extends State<YsdadLoginPage> {
     (await SharedPreferences.getInstance()).setString(_cleCourriel, courriel);
     final auth = FirebaseAuth.instance;
     if (_inscription) {
+      if (_lier) {
+        // Garde le même uid : le compte anonyme devient un compte courriel.
+        final cred = await auth.currentUser!.linkWithCredential(
+          EmailAuthProvider.credential(email: courriel, password: _motDePasse.text),
+        );
+        if (c.requireEmailVerification) await cred.user?.sendEmailVerification();
+        return cred;
+      }
       final cred = await auth.createUserWithEmailAndPassword(email: courriel, password: _motDePasse.text);
       await cred.user?.sendEmailVerification();
       return cred;
