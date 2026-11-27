@@ -33,6 +33,7 @@ class YsdadConnexionConfig {
     this.afficherNomAppli = true,
     this.courrielOuvertParDefaut = false,
     this.lierCompteAnonyme = false,
+    this.inscriptionParDefaut = false,
   });
 
   /// Nom affiché sous le logo (ex. « Trouve-tout »).
@@ -90,6 +91,9 @@ class YsdadConnexionConfig {
   /// Avec un courriel : l'onglet Inscription lie le compte ; l'onglet
   /// Connexion ouvre le compte existant.
   final bool lierCompteAnonyme;
+
+  /// Ouvrir le formulaire courriel sur l'onglet « Inscription ».
+  final bool inscriptionParDefaut;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -307,6 +311,7 @@ class _YsdadLoginPageState extends State<YsdadLoginPage> {
   @override
   void initState() {
     super.initState();
+    _inscription = c.inscriptionParDefaut;
     SharedPreferences.getInstance().then((p) {
       final e = p.getString(_cleCourriel);
       if (e != null && mounted) setState(() => _courriel.text = e);
