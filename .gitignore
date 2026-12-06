@@ -1,0 +1,34 @@
+# Builds and tools
+build/
+.dart_tool/
+.gradle/
+.idea/
+*.iml
+node_modules/
+.next/
+.firebase/
+__pycache__/
+*.pyc
+venv/
+.venv/
+venv-*/
+pwenv/
+*.apk
+*.aab
+*.idsig
+*.ipa
+*.log
+test-results/
+dist/
+.DS_Store
+
+# Secrets (never commit)
+.env
+.env.*
+!.env.example
+key.properties
+*.jks
+*.keystore
+*service-account*.json
+*firebase-adminsdk*.json
+**/secrets/**
